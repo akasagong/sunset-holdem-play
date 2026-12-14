@@ -165,6 +165,8 @@ class Table {
     this.deadline=0
     this.reveal=show
     const all=this.players
+    const before=new Map(all.map(p=>[p,p.stack+p.paid]))
+    const pools=[]
     const hands=new Map()
     for (const p of all.filter(live)) {
       if (show) {
@@ -190,6 +192,7 @@ class Table {
       const winners=eligible.filter(p=>!show || best.includes(hands.get(p)))
       const order=p=>(p.id+N-this.dealer-1)%N
       winners.sort((a,b)=>order(a)-order(b))
+      pools.push(winners.map(p=>p.id))
       winners.forEach((p,i)=>{
         const gain=Math.floor(amount/winners.length)+(i<amount%winners.length?1:0)
         p.gain+=gain
@@ -199,6 +202,14 @@ class Table {
       const label=(this.awards.length?'边池':'主池')+' '+amount+' · '+names
       this.awards.push(label)
       this.log(label+(show?' · '+winners[0].type:''))
+    }
+    // Keep the payout visible even if the winner leaves or a seat is reused.
+    this.lastResult={
+      hand:this.hand,
+      winners:all.filter(p=>p.gain>0).map(p=>({
+        id:p.id,name:p.name,type:p.type,gain:p.gain,net:p.stack-before.get(p),
+        pools:pools.flatMap((ids,i)=>ids.includes(p.id)?[i]:[])
+      }))
     }
     for (const p of all) if (p.left) this.seats[p.id]=null
   }
@@ -229,7 +240,7 @@ class Table {
     })
     return {seats,me:me.id,code:this.code,host:this.host,phase:this.phase,hand:this.hand,turn:this.turn,
       dealer:this.dealer,board:this.board,pot:this.pot,street:STREETS[this.street],history:this.history,
-      serial:this.serial,options:this.options(me),awards:this.awards,remaining:Math.max(0,this.deadline-Date.now())}
+      serial:this.serial,options:this.options(me),awards:this.awards,lastResult:this.lastResult,remaining:Math.max(0,this.deadline-Date.now())}
   }
 }
 

@@ -110,16 +110,41 @@ function seat(p,i) {
  if (!p) return `<button class="seat p${pos} vacant" data-do="invite">${icon('Plus',25)}<small>邀请</small></button>`
  let me=i===s.me,active=i===s.turn,host=i===s.host
  let hole=p.dealt&&(!p.fold||me)?(p.cards.length?p.cards:['?','?']):[]
- let tag=!p.online?'已离线':s.phase==='end'&&p.gain?'赢 '+fmt(p.gain):p.fold?'弃牌':p.type||(!p.dealt?(s.phase==='play'||s.phase==='run'?'下手入局':host?'房主':p.bot?'陪练':'已入座'):p.label)
+ const won=s.phase==='end'&&p.gain>0
+ let tag=won?'赢得 '+fmt(p.gain):!p.online?'已离线':p.fold?'弃牌':p.type||(!p.dealt?(s.phase==='play'||s.phase==='run'?'下手入局':host?'房主':p.bot?'陪练':'已入座'):p.label)
  const remove=s.host===s.me&&(!p.online||p.bot)&&['wait','end'].includes(s.phase)
- return `<div class="seat p${pos} ${me?'mine':''} ${active?'current':''} ${p.fold?'folded':''}">
+ return `<div class="seat p${pos} ${me?'mine':''} ${active?'current':''} ${p.fold?'folded':''} ${won?'victor':''}">
  <div class="profile">
+ ${won?'<span class="crown" aria-label="赢家">'+icon('Crown',25)+'</span>':''}
  <div class="portrait">${face(p.icon)}${s.dealer===i&&p.dealt?'<b class="dealer">D</b>':''}${remove?tool('remove-'+i,'X','移除'+p.name,'remove'):''}</div>
  <div class="info"><div class="who">${p.bot?icon('Bot',15):''}${p.name}${me?' (我)':''}</div><div class="balance"><i></i>${fmt(p.stack)}</div></div>
  </div>
  <div class="hand">${hole.map(card).join('')}</div>
  <span class="tag ${p.gain?'win':''}">${active?'<time></time>':tag+(p.bet&&!p.fold&&s.phase==='play'?' '+fmt(p.bet):'')}</span>
  <div class="bubble" id="bubble${i}"></div></div>`
+}
+function payout(w) {
+ const net=Number.isFinite(w.net)?(w.net>0?'净赢 '+fmt(w.net):w.net===0?'持平':'净亏 '+fmt(-w.net)):''
+ return ['分得 '+fmt(w.gain),net].filter(Boolean).join(' · ')
+}
+function outcome(winners) {
+ const [first]=winners
+ if(!first)return ''
+ const single=winners.length===1
+ const split=!single && winners.some(w=>String(w.pools)!==String(first.pools))
+ const mine=winners.some(w=>w.id===s.me&&s.seats[s.me].gain)
+ const names=winners.map(w=>w.id===s.me&&mine?'你':w.name).join('、')
+ const title=single?(mine?'你赢了':names+' 获胜'):names+(split?' 分赢主池和边池':' 平分底池')
+ const short=names.length>24?(mine?'你和其他 '+(winners.length-1)+' 人':winners.length+' 位玩家')+(split?' 分赢主池和边池':' 平分底池'):title
+ const summary=single? (first.type||'其他人弃牌')+' · '+payout(first) :
+   (split?'主池和边池':first.type||'平分')+' · 共分得 '+fmt(winners.reduce((sum,w)=>sum+w.gain,0))
+ return `<button class="result ${title.length>14?'long':''}" data-do="records" aria-label="${title}，${summary}，查看牌局记录">
+   ${icon('Crown',28)}<strong>${short}</strong>${icon('ChevronRight',18)}
+ </button>`
+}
+function resultNote(winners) {
+ if(winners.length===1)return (winners[0].type||'其他人弃牌')+' · '+payout(winners[0])
+ return '共分得 '+fmt(winners.reduce((n,w)=>n+w.gain,0))+' · 分池明细'
 }
 let positions=[]
 function table() {
@@ -134,12 +159,12 @@ function table() {
  const unused=[0,1,2,3,4,5].filter(i=>!spots.includes(i))
  positions=s.seats.map((p,i)=>p?spots[sorted.indexOf((i+6-s.me)%6)]:unused.shift())
  $('seats').innerHTML=s.seats.map(seat).join('')
- const winners=ps.filter(p=>p.gain)
- const result=winners.length>1?winners.length+' 位玩家':winners.map(p=>p.name).join('')
+ const winners=s.lastResult?.hand===s.hand?s.lastResult.winners:ps.filter(p=>p.gain)
+ $('center').classList.toggle('settled',end)
  $('center').innerHTML=wait?`<div class="stamp">♠</div><h2>等待好友入座</h2><p>${n} / 6 人　盲注 5 / 10</p>${btn('invite','UserRoundPlus','邀请好友')}`:
- `<div class="pot">${end?'本手底池':'底池'} <b>${fmt(s.pot)}</b></div>
+ `${end?outcome(winners):`<div class="pot">底池 <b>${fmt(s.pot)}</b></div>`}
  <div class="board">${Array.from({length:5},(_,i)=>card(s.board[i])).join('')}</div>
- <div class="street">${end?`<button data-do="records" class="result">${result||'本手'} ${winners.length>1?'分池':winners[0]?.type||'胜出'} ${icon('ChevronRight',15)}</button>`:`第 ${s.hand} 手　${s.phase==='run'?'全下发牌':s.street}　5 / 10`}</div>`
+ <div class="street">${end?`<button data-do="records" class="payout">${resultNote(winners)} ${icon('ChevronRight',15)}</button>`:`第 ${s.hand} 手　${s.phase==='run'?'全下发牌':s.street}　5 / 10`}</div>`
  let controls
  if (wait||end) {
    controls=host? (ps.length<6?btn('bot','Bot','加陪练','green'):'')+btn('start','Play',wait?'开始游戏':'下一手','gold',n<2):
@@ -165,7 +190,9 @@ function modal(key,title,body){
 }
 function closeModal(){$('modal').close();mode=''}
 function records(){
- modal('records','牌局记录',`<div class="history">${s.history.map(line=>`<p>${line}</p>`).join('')}</div>`)
+ const r=s.lastResult
+ const recap=r?`<section class="recap"><h3>第 ${r.hand} 手赢家</h3>${r.winners.map(w=>`<p><b>${w.name} · ${w.type||'其他人弃牌'}</b><br>${w.pools.map(i=>i?'边池 '+i:'主池').join('、')} · ${payout(w)}</p>`).join('')}</section>`:''
+ modal('records','牌局记录',`<div class="history">${recap}${s.history.map(line=>`<p>${line}</p>`).join('')}</div>`)
 }
 function enter(code){
  const name=$('name').value.trim()
