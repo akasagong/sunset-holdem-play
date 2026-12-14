@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#603355">
+<title>落日牌局 · 德州扑克</title>
+<link rel="icon" href="./face0.webp">
+<link rel="stylesheet" href="./style.css">
+<script defer src="./icons.js"></script>
+<script defer src="./qrcode.js"></script>
+<script defer src="./pokersolver.js"></script>
+<script defer src="./peerjs.min.js"></script>
+<script defer src="./rooms.js"></script>
+<script defer src="./main.js"></script>
+</head>
+<body>
+<header><div id="brand"></div><nav id="tools"></nav></header>
+<main id="lobby">
+ <div class="rail home"><div class="felt"></div></div>
+ <div class="splash">
+   <div class="aces" id="aces"><i></i><i></i><i></i></div>
+   <h1 data-text="德州扑克">德州扑克</h1>
+   <div class="sub"><b></b> 无限注 <span>♦</span> 2 – 6 人 <b></b></div>
+   <div class="nick"><button id="face" data-do="face" title="切换头像" aria-label="切换头像"></button><input id="name" maxlength="8" aria-label="昵称" autocomplete="nickname" placeholder="输入昵称"><button class="plain" data-do="edit" id="pen" title="编辑昵称" aria-label="编辑昵称"></button></div>
+   <div id="choices"></div>
+ </div>
+ <img alt="" class="stack left" src="./chips.webp"><img alt="" class="stack right" src="./chips.webp">
+ <footer>仅供娱乐 · 虚拟筹码无现金价值</footer>
+</main>
+<main id="game" hidden>
+ <section id="zone"><div class="rail"><div class="felt"></div></div><div id="center"></div><div id="seats"></div></section>
+ <section id="bar"></section>
+</main>
+<dialog id="modal"><div id="dialogBody"></div></dialog>
+<div id="toast" role="status"></div><div id="connection" hidden>正在连接…</div>
+</body></html>
