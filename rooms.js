@@ -10,7 +10,7 @@ window.BrowserTable=(()=>{
  }
  const TYPES = ['', '高牌','一对','两对','三条','顺子','同花','葫芦','四条','同花顺']
 const STREETS = ['翻牌前','翻牌','转牌','河牌']
-const STACK = 1000, BB = 10, N = 6
+const STACK = 1000, BB = 10
 const live = p => p.dealt && !p.fold
 const able = p => live(p) && p.stack > 0
 const present = p => p.online && !p.left
@@ -37,8 +37,8 @@ function pay(p,amount,label) {
   p.label = p.stack ? label : '全下'
 }
 class Table {
-  constructor(code) {
-    Object.assign(this,{code, seats:Array(N).fill(null), dealer:-1, turn:-1, host:-1,
+  constructor(code, size=6) {
+    Object.assign(this,{code, seats:Array(size===8?8:6).fill(null), auto:false, nextAt:0, dealer:-1, turn:-1, host:-1,
       phase:'wait', board:[], hand:0, street:0, deadline:0, serial:0, history:[], awards:[], reveal:false})
   }
   get players() { return this.seats.filter(Boolean) }
@@ -46,6 +46,7 @@ class Table {
   get busy() { return this.phase==='play' || this.phase==='run' }
   log(line) { this.history.unshift(line); this.history.length = Math.min(60,this.history.length) }
   next(from, test) {
+    const N=this.seats.length
     for (let i=1;i<=N;i++) {
       const p=this.seats[(from+i)%N]
       if (p && test(p)) return p
@@ -64,6 +65,11 @@ class Table {
   }
   hostCheck() {
     if (!this.seats[this.host]?.online) this.host=this.players.find(p=>present(p)&&!p.bot)?.id ?? -1
+    this.schedule()
+  }
+  schedule(){
+    const ready=this.phase==='end' && this.auto && this.players.some(p=>present(p)&&!p.bot) && this.players.filter(present).length>=2
+    this.nextAt=ready?(this.nextAt||Date.now()+8000):0
   }
   leave(p) {
     p.left=true
@@ -77,6 +83,7 @@ class Table {
     ensure(!this.busy,'这手牌还未结束')
     const ps=this.players.filter(present)
     ensure(ps.length>=2,'至少需要两位玩家')
+    this.nextAt=0
     for (const p of this.players) clear(p)
     this.hand++
     this.phase='play'
@@ -190,6 +197,7 @@ class Table {
       }
       const best=show?Hand.winners(eligible.map(p=>hands.get(p))):[]
       const winners=eligible.filter(p=>!show || best.includes(hands.get(p)))
+      const N=this.seats.length
       const order=p=>(p.id+N-this.dealer-1)%N
       winners.sort((a,b)=>order(a)-order(b))
       pools.push(winners.map(p=>p.id))
@@ -212,8 +220,15 @@ class Table {
       }))
     }
     for (const p of all) if (p.left) this.seats[p.id]=null
+    this.schedule()
   }
   tick(now) {
+    if(this.phase==='end'){
+      const before=this.nextAt
+      this.schedule()
+      if(this.nextAt && now>=this.nextAt){this.start();return true}
+      return before!==this.nextAt
+    }
     if (!this.busy || now<this.deadline) return false
     if (this.phase==='run') this.draw()
     else {
@@ -236,9 +251,10 @@ class Table {
       if (!p) return null
       const {id,name,icon,stack,online,bot,bet,fold,label,dealt,gain,type}=p
       const visible=p===me || (this.reveal && live(p))
-      return {id,name,icon,stack,online,bot,bet,fold,label,dealt,gain,type,cards:visible?p.hole:[]}
+      return {id,name,icon,stack,online,bot,bet,paid:p.paid,voice:p.voice,fold,label,dealt,gain,type,cards:visible?p.hole:[]}
     })
     return {seats,me:me.id,code:this.code,host:this.host,phase:this.phase,hand:this.hand,turn:this.turn,
+      auto:!!this.auto,nextIn:this.nextAt?Math.max(1,this.nextAt-Date.now()):0,
       dealer:this.dealer,board:this.board,pot:this.pot,street:STREETS[this.street],history:this.history,
       serial:this.serial,options:this.options(me),awards:this.awards,lastResult:this.lastResult,remaining:Math.max(0,this.deadline-Date.now())}
   }
@@ -253,11 +269,11 @@ function update(t) {
   t.hostCheck()
   for (const p of t.players) if (p.online && p.ws) send(p.ws,{state:t.view(p)})
 }
-function newTable() {
+function newTable(size) {
   ensure(rooms.size<120,'房间已满，请稍后再试')
   let code
   do {code=String(randomInt(100000,1000000))} while(rooms.has(code))
-  const t=new Table(code)
+  const t=new Table(code,size)
   rooms.set(code,t)
   return t
 }
@@ -275,11 +291,12 @@ function join(ws,m) {
   } else {
     const name=typeof m.name==='string'?m.name.trim():''
     ensure(/^[\p{L}\p{N}_-]{1,8}$/u.test(name),'昵称请用 1 至 8 个汉字、字母或数字')
-    if (!room) room=newTable()
+    if (!room) room=newTable(m.size)
     ensure(!room.players.some(v=>v.name===name),'昵称已被使用，换一个试试')
     p=room.add(name,Number.isInteger(m.icon)&&m.icon>=0&&m.icon<6?m.icon:0)
     p.key=randomBytes(24).toString('hex')
   }
+  p.voice=m.voice===true?randomBytes(8).toString('hex'):null
   p.ws=ws
   ws.table=room
   ws.player=p
@@ -293,7 +310,18 @@ function handle(ws,m) {
     return join(ws,m)
   }
   ensure(p.ws===ws && t.seats[p.id]===p,'座位已失效')
-  if (m.cmd==='leave') {
+  if (m.cmd==='voice') {
+    if(!p.voice || !Number.isInteger(m.to) || p.id===m.to)return
+    const q=t.seats[m.to]
+    if(!q?.online || !q.voice || q.voice!==m.target || typeof m.data!=='string' || m.data.length>9600 || !/^[a-z0-9+/=]+$/i.test(m.data))return
+    send(q.ws,{voice:true,from:p.id,source:p.voice,target:q.voice,data:m.data})
+    return
+  }
+  if(m.cmd==='auto'){
+    ensure(t.host===p.id,'仅房主可设置自动下一手')
+    t.auto=m.enabled===true
+    t.schedule()
+  } else if (m.cmd==='leave') {
     t.leave(p)
     p.ws=ws.table=ws.player=null
     send(ws,{left:true})
@@ -301,15 +329,17 @@ function handle(ws,m) {
     ensure(t.serial===m.serial,'行动已更新')
     t.act(p,m.move,m.amount)
   } else if (m.cmd==='emote') {
-    if (Date.now()-(p.said||0)<1800 || !Number.isInteger(m.n)||m.n<0||m.n>=6) return
+    if (Date.now()-(p.said||0)<1200) return
+    const text=typeof m.text==='string'?Array.from(m.text.replace(/[\u0000-\u001f<>\u202a-\u202e\u2066-\u2069]/g,'').trim()).slice(0,16).join(''):''
+    if(!text && (!Number.isInteger(m.n)||m.n<0||m.n>=6))return
     p.said=Date.now()
-    for(const q of t.players) send(q.ws,{emote:m.n,id:p.id})
+    for(const q of t.players) send(q.ws,{emote:text?-1:m.n,text,id:p.id})
     return
   } else {
     ensure(p.id===t.host&&!t.busy,'只有房主能在开局前操作')
     if (m.cmd==='start') t.start()
     else if (m.cmd==='bot') {
-      const names=['老麦','铃兰','阿洛','阿吉','西蒙','小枫','栗子']
+      const names=['老麦','铃兰','阿洛','阿吉','西蒙','小枫','栗子','小满','阿宁']
       const i=names.findIndex(n=>!t.players.some(q=>q.name===n))
       t.add(names[i],(i+1)%6,true)
     } else if(m.cmd==='remove') {
@@ -330,7 +360,7 @@ function handle(ws,m) {
    return {readyState:1,send:onData,close(code){if(this.readyState===1){this.readyState=3;onClose(code)}}}
  }
  function receive(ws,data,remote=false){
-   if(ws.readyState!==1||typeof data!=='string'||data.length>1800)return
+   if(ws.readyState!==1||typeof data!=='string'||data.length>12288)return
    try{
      const m=JSON.parse(data)
      if(remote && m.cmd==='create')return
@@ -362,15 +392,21 @@ function handle(ws,m) {
      $('connection').hidden=!text
    }
    release(){
+     this.attempt=null
+     clearTimeout(this.retry);clearTimeout(this.backup)
+     this.relay?.destroy();this.relay=null
+     this.route='';this.directReady=false;this.relayReady=false
      clearTimeout(this.timer)
      clearInterval(this.tick)
      const peer=this.peer
+     const owned=!!this.local
      this.peer=null
      peer?.destroy()
      this.local=null
      this.remote=null
      this.pending=false
      this.status('')
+     if(owned)sessionStorage.removeItem('relayHost')
      rooms.clear()
      sessionStorage.removeItem('ownedGame')
    }
@@ -410,28 +446,57 @@ function handle(ws,m) {
        this.save()
      },180)
      const t=this.local.table
-     const announce=()=>{
+     const accept=conn=>{
+       if(!this.local){conn.close();return}
+       const ws=wire(data=>{if(conn.open)conn.send(data)},()=>conn.close())
+       const idle=setTimeout(()=>{if(!ws.player)conn.close()},24000)
+       let last=0,n=0
+       conn.on('data',data=>{
+         if(Date.now()-last>1000){last=Date.now();n=0}
+         if(++n>120)return conn.close()
+         receive(ws,data,true)
+         this.save()
+       })
+       conn.on('close',()=>{clearTimeout(idle);offline(ws);ws.readyState=3})
+       conn.on('error',()=>conn.close())
+     }
+     const report=()=>{
        if(!this.local)return
-       const host=this.peer=peer(peerID(t.code))
-       host.on('open',()=>{if(host===this.peer)this.status('')})
+       const ok=this.directReady||this.relayReady
+       this.route=ok?(this.directReady?'可邀请':'备用通道'):'联网中'
+       this.status('')
+       if($('route'))$('route').textContent=this.route
+       if($('inviteReady'))$('inviteReady').textContent=ok?'房主请保持牌桌在前台':'房间正在联网，稍后再分享'
+     }
+     const relay=()=>{
+       this.relay?.destroy()
+       this.relayReady=false
+       this.relay=new TableRelay(t.code,true,accept,ready=>{
+         this.relayReady=ready
+         if(ready&&this.relay?.identity?.mark){
+           const u=new URL(location.href)
+           if(u.searchParams.get('room')===t.code){
+             u.searchParams.set('v',this.relay.identity.mark)
+             history.replaceState(null,'',u)
+           }
+         }
+         report()
+       })
+       report()
+     }
+     const announce=()=>{
+       if(!this.local||!window.RTCPeerConnection||!window.Peer)return
+       let collisions=0
+       let host
+       try{host=this.peer=peer(peerID(t.code))}catch{return}
+       host.on('open',()=>{if(host===this.peer){this.directReady=true;report()}})
        host.on('connection',conn=>{
          if(host!==this.peer || host.connections && Object.keys(host.connections).length>18){conn.close();return}
-         const ws=wire(data=>{if(conn.open)conn.send(data)},()=>conn.close())
-         const idle=setTimeout(()=>{if(!ws.player)conn.close()},18000)
-         let last=0,n=0
-         conn.on('data',data=>{
-           if(Date.now()-last>1000){last=Date.now();n=0}
-           if(++n>20)return conn.close()
-           receive(ws,data,true)
-           this.save()
-         })
-         const leave=()=>{clearTimeout(idle);offline(ws);ws.readyState=3}
-         conn.on('close',leave)
-         conn.on('error',()=>conn.close())
+         accept(conn)
        })
        const retry=()=>{
          if(this.peer!==host)return
-         this.status('正在恢复邀请连接，陪练仍可用')
+         this.directReady=false;report()
          clearTimeout(this.timer)
          this.timer=setTimeout(()=>{
            if(host!==this.peer)return
@@ -441,52 +506,93 @@ function handle(ws,m) {
        }
        host.on('disconnected',retry)
        host.on('error',err=>{
+         if(err.type==='unavailable-id'&&copy&&this.peer===host){
+           this.peer=null
+           this.directReady=false
+           host.destroy()
+           this.status('正在恢复房间连接…')
+           if(collisions++<12)this.timer=setTimeout(announce,700+Math.min(collisions,4)*350)
+           else report()
+           return
+         }
          if(err.type==='unavailable-id'&&!copy&&t.players.length===1){
            this.peer=null;host.destroy()
            rooms.clear()
            t.code=String(randomInt(100000,1000000));rooms.set(t.code,t)
            send(this.local,{code:t.code,key:this.local.player.key});update(t)
-           announce()
+           closeModal();this.save();relay();announce()
          }else if(!['webrtc','peer-unavailable'].includes(err.type))retry()
        })
      }
+     relay()
      announce()
    }
    join(msg){
      if(this.pending)return
      this.pending=true
-     this.status('正在连接房主…')
-     const guest=this.peer=peer(freshID())
-     let connected=false
+     this.status('正在连接房间 '+msg.code+'…')
+     const token=this.attempt={}
+     let connected=false,reason='',round=0
+     const active=()=>this.attempt===token
      const end=()=>{
-       if(guest!==this.peer)return
+       if(!active())return
        this.release()
        if(connected||msg.cmd==='resume'&&s){
          this.readyState=3;this.onclose({code:1006})
        }else{
-         this.deliver(JSON.stringify({error:'未连上房主，请确认房间号或换网络重试',reset:msg.cmd==='resume'}))
+         const tip=reason==='peer-unavailable'?'房主暂未响应，请让房主保持牌桌在前台并确认房号。':'直连和备用通道都未接通，请让双方更新页面后重试。'
+         this.deliver(JSON.stringify({connectionError:tip,code:msg.code}))
        }
      }
-     this.timer=setTimeout(end,16000)
-     guest.on('error',end)
-     guest.on('open',()=>{
-       if(guest!==this.peer||this.remote)return
-       const conn=this.remote=guest.connect(peerID(msg.code),{reliable:true,serialization:'json'})
-       conn.on('open',()=>conn.send(JSON.stringify(msg)))
+     this.timer=setTimeout(end,26000)
+     const adopt=(conn,via)=>{
+       if(!active()||this.remote){conn.close();return}
+       this.remote=conn
+       this.route=via?'备用通道':'直连'
+       clearTimeout(this.backup);clearTimeout(this.retry)
+       if(via){const old=this.peer;this.peer=null;old?.destroy()}
+       else {this.relay?.destroy();this.relay=null}
        conn.on('error',end)
        conn.on('close',end)
        conn.on('data',data=>{
-         if(typeof data!=='string'||data.length>60000||guest!==this.peer)return
+         if(!active()||typeof data!=='string'||data.length>60000)return
          const m=JSON.parse(data)
          if(m.error&&!connected){
            this.release()
            return this.deliver(JSON.stringify({error:String(m.error),reset:msg.cmd==='resume'}))
          }
          if(m.key){connected=true;clearTimeout(this.timer);this.status('')}
-         // The room owner supplies game text. Keep it inert when rendering.
          this.deliver(JSON.stringify(m,(k,v)=>typeof v==='string'?v.replace(/[<>&"'\x60]/g,''):v))
        })
-     })
+       conn.send(JSON.stringify(msg))
+     }
+     const backup=()=>{
+       if(!active()||this.remote||this.relay)return
+       this.status('直连较慢，正在尝试备用通道…')
+       const mark=new URL(location.href).searchParams.get('v')
+       this.relay=new TableRelay(msg.code,false,c=>adopt(c,true),()=>{},room===msg.code&&/^[a-f0-9]{32}$/.test(mark)?mark:'')
+     }
+     this.backup=setTimeout(backup,3500)
+     const direct=()=>{
+       if(!active()||this.remote)return
+       if(!window.RTCPeerConnection||!window.Peer)return backup()
+       let guest
+       try{guest=this.peer=peer(freshID())}catch{return backup()}
+       const again=e=>{
+         if(!active()||this.remote||guest!==this.peer)return
+         reason=e?.type||reason
+         this.peer=null;guest.destroy();backup()
+         if(++round<=4)this.retry=setTimeout(direct,1300*round)
+       }
+       guest.on('error',again)
+       guest.on('open',()=>{
+         if(guest!==this.peer||this.remote)return
+         const conn=guest.connect(peerID(msg.code),{reliable:true,serialization:'json'})
+         conn.on('open',()=>adopt(conn,false))
+         conn.on('error',again);conn.on('close',again)
+       })
+     }
+     direct()
    }
    send(data){
      const msg=JSON.parse(data)
@@ -494,7 +600,7 @@ function handle(ws,m) {
        receive(this.local,data)
        this.save()
      }else if(this.remote?.open)this.remote.send(data)
-     else if(msg.cmd==='create')this.host(msg)
+     else if(msg.cmd==='create'&&!this.pending)this.host(msg)
      else if(msg.cmd==='join'||msg.cmd==='resume'){
        const saved=JSON.parse(sessionStorage.ownedGame||'null')
        if(msg.cmd==='resume'&&saved?.code===msg.code&&saved.seats.some(p=>p&&p.key===msg.key))this.host(msg,saved)

@@ -6,13 +6,15 @@
 <meta name="theme-color" content="#603355">
 <title>落日牌局 · 德州扑克</title>
 <link rel="icon" href="./face0.webp">
-<link rel="stylesheet" href="./style.css">
-<script defer src="./icons.js"></script>
-<script defer src="./qrcode.js"></script>
-<script defer src="./pokersolver.js"></script>
-<script defer src="./peerjs.min.js"></script>
-<script defer src="./rooms.js"></script>
-<script defer src="./main.js"></script>
+<link rel="stylesheet" href="./style.css?v=120">
+<link rel="stylesheet" href="./table.css?v=120">
+<script defer src="./icons.js?v=120"></script>
+<script defer src="./qrcode.js?v=120"></script>
+<script defer src="./voice.js?v=120"></script>
+<script defer src="./pokersolver.js?v=120"></script>
+<script defer src="./peerjs.min.js?v=120"></script>
+<script defer src="./mqtt.min.js?v=120"></script><script defer src="./relay.js?v=120"></script><script defer src="./rooms.js?v=120"></script>
+<script defer src="./main.js?v=120"></script>
 </head>
 <body>
 <header><div id="brand"></div><nav id="tools"></nav></header>
@@ -21,7 +23,8 @@
  <div class="splash">
    <div class="aces" id="aces"><i></i><i></i><i></i></div>
    <h1 data-text="德州扑克">德州扑克</h1>
-   <div class="sub"><b></b> 无限注 <span>♦</span> 2 – 6 人 <b></b></div>
+   <div class="sub"><b></b> 无限注 <span>♦</span> 2 – 8 人 <b></b></div>
+   <div id="sizes"><button data-do="six" aria-pressed="true">6 人场</button><button data-do="eight" aria-pressed="false">8 人场</button></div>
    <div class="nick"><button id="face" data-do="face" title="切换头像" aria-label="切换头像"></button><input id="name" maxlength="8" aria-label="昵称" autocomplete="nickname" placeholder="输入昵称"><button class="plain" data-do="edit" id="pen" title="编辑昵称" aria-label="编辑昵称"></button></div>
    <div id="choices"></div>
  </div>
@@ -29,8 +32,12 @@
  <footer>仅供娱乐 · 虚拟筹码无现金价值</footer>
 </main>
 <main id="game" hidden>
+ <div id="talk"><button id="hold"><svg viewBox="0 0 24 24" width="17" height="17" stroke="currentColor" fill="none" stroke-width="2"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/></svg><span>按住说话</span></button><button id="live" aria-pressed="false">常开麦</button><button id="listen" aria-pressed="true">收听中</button></div>
+ <div id="speakers" hidden></div>
+ <div id="effects" aria-hidden="true"></div>
  <section id="zone"><div class="rail"><div class="felt"></div></div><div id="center" aria-live="polite"></div><div id="seats"></div></section>
  <section id="bar"></section>
+ <button id="auto" data-do="auto" aria-pressed="false">自动下一手</button>
 </main>
 <dialog id="modal"><div id="dialogBody"></div></dialog>
 <div id="toast" role="status"></div><div id="connection" hidden>正在连接…</div>
